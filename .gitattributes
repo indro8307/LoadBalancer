@@ -1,0 +1,3 @@
+# Always store and check out text files with LF line endings.
+# The repo lives on Windows but every script runs on Linux, where CRLF breaks bash.
+* text=auto eol=lf

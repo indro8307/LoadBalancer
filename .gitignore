@@ -1,0 +1,8 @@
+# CMake build output (if you build inside the repo instead of ~/build)
+build/
+
+# Generated from the running kernel's BTF; specific to each machine
+vmlinux.h
+
+# Compiled BPF objects
+*.o
