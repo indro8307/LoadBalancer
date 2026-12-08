@@ -8,7 +8,7 @@
  *
  * Read the counters with:
  *   sudo bpftool map dump name proto_stats      (raw, one value per CPU)
- *   make stats                                  (summed across CPUs)
+ *   
  */
 #include "vmlinux.h"          /* every kernel type, generated from BTF */
 #include <bpf/bpf_helpers.h>  /* SEC(), __uint(), bpf_map_lookup_elem() */
@@ -19,10 +19,6 @@
 #define ETH_P_ARP  0x0806
 #define ETH_P_IPV6 0x86DD
 
-/*
- * Map keys. Using an enum as the key type means bpftool prints the
- * names (PB_TCP) instead of numbers when it dumps the map with BTF.
- */
 enum proto_bucket {
 	PB_L2_OTHER = 0, /* not ARP/IPv4/IPv6, or too short to parse */
 	PB_ARP,
@@ -47,7 +43,7 @@ struct counters {
 struct {
 	__uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
 	__uint(max_entries, PB_MAX);
-	__type(key, enum proto_bucket);
+	__type(key, __u32);
 	__type(value, struct counters);
 } proto_stats SEC(".maps");
 
@@ -95,7 +91,7 @@ int xdp_count(struct xdp_md *ctx)
 	void *data = (void *)(long)ctx->data;
 	void *data_end = (void *)(long)ctx->data_end;
 
-	enum proto_bucket key = classify(data, data_end);
+	__u32 key = classify(data, data_end);
 
 	/* The lookup can return NULL as far as the verifier knows,
 	 * so the NULL check is mandatory even for an array. */
