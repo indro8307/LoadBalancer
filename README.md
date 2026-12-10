@@ -14,6 +14,19 @@ For each packet sent to the VIP, it:
 2. **Wraps the packet in a tunnel** (IP-in-UDP, called FOU) and sends it to that backend without changing the original packet.
 3. **Steps out of the way.** The backend replies directly to the client (*direct server return*), so the load balancer only handles the small incoming side of the traffic.
 
+## Project milestones
+
+| Milestone | What gets built | Status |
+| --- | --- | --- |
+| 0 | Lab of virtual machines (network namespaces), toolchain, IPVS load balancer as the baseline, first XDP program (packet counter) | Done |
+| 1 | Parse packets and recognise VIP traffic | |
+| 2 | Forward to one backend through a tunnel | |
+| 3 | Many backends with consistent hashing | |
+| 4 | Connection tracking | |
+| 5 | Control plane in Go (health checks, live table updates, Kubernetes) | |
+| 6 | Benchmarks against IPVS and DPDK | |
+| 7 | Deployment on Azure Kubernetes Service, GTP-U (5G) mode | |
+| 8 | Write-up | |
 
 ## Prerequisites
 
@@ -282,20 +295,6 @@ Problems hit while building stage 0 on WSL2 (Ubuntu 24.04, kernel 6.18), and how
 ## License
 
 Kernel-side BPF code is GPL-2.0, as the kernel requires for the helpers it uses.
-
-## Project milestones
-
-| Milestone | What gets built | Status |
-| --- | --- | --- |
-| 0 | Lab of virtual machines (network namespaces), toolchain, IPVS load balancer as the baseline, first XDP program (packet counter) | Done |
-| 1 | Parse packets and recognise VIP traffic | |
-| 2 | Forward to one backend through a tunnel | |
-| 3 | Many backends with Maglev hashing | |
-| 4 | Connection tracking | |
-| 5 | Control plane in Go (health checks, live table updates, Kubernetes) | |
-| 6 | Benchmarks against IPVS and DPDK | |
-| 7 | Deployment on Azure Kubernetes Service, GTP-U (5G) mode | |
-| 8 | Write-up | |
 
 ## Command reference
 
