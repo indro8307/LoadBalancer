@@ -15,6 +15,16 @@
 # The proto_stats map is freed once no program uses it, so the counters are lost.
 sudo nsenter --net=/run/netns/lb xdp-loader unload veth0 --all
 
+# Stop the backend nginx instances. Deleting a namespace does NOT kill the
+# processes running in it, so without this they keep running (and keep their
+# PID files) after the lab is gone. `-s quit` reads the PID file named in the
+# config and asks that nginx to finish open requests and exit. It only sends a
+# signal, so it doesn't need to run inside the namespace.
+REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+sudo nginx -c "$REPO_DIR/nginx-conf/be1.conf" -s quit
+sudo nginx -c "$REPO_DIR/nginx-conf/be2.conf" -s quit
+sudo nginx -c "$REPO_DIR/nginx-conf/be3.conf" -s quit
+
 # Delete the veth pairs by their bridge-side ends. Deleting one end deletes
 # the whole cable, so the veth0 inside each namespace disappears too.
 sudo ip link del veth-lb

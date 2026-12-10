@@ -104,3 +104,41 @@ sudo ip netns exec be3 ip link set lo up
 sudo ip netns exec client ip addr add 10.10.0.10/24 dev veth0
 sudo ip netns exec client ip link set veth0 up
 sudo ip netns exec client ip link set lo up
+
+# Configure the client to route traffic to the load balancer's virtual IP
+sudo ip netns exec client ip route add 192.168.100.1/32 via 10.10.0.2
+
+# Load balancer: put the virtual IP (VIP) on lo so packets to it are delivered
+# locally, where IPVS picks them up and forwards each new connection to a backend.
+sudo ip netns exec lb ip addr add 192.168.100.1/32 dev lo
+sudo ip netns exec lb ipvsadm -A -t 192.168.100.1:80 -s rr                 # virtual service, round robin
+sudo ip netns exec lb ipvsadm -a -t 192.168.100.1:80 -r 10.10.0.11:80 -g   # -g = direct routing (DSR)
+sudo ip netns exec lb ipvsadm -a -t 192.168.100.1:80 -r 10.10.0.12:80 -g
+sudo ip netns exec lb ipvsadm -a -t 192.168.100.1:80 -r 10.10.0.13:80 -g
+
+# Backends: with direct routing, IPVS changes only the destination MAC, so the
+# packet still has the VIP as its destination IP. Each backend needs the VIP on
+# lo to accept it, and replies straight to the client with the VIP as source.
+#
+# All four machines now own the VIP, so only lb may answer ARP for it, or a
+# backend could take traffic meant for lb:
+#   arp_ignore=1    answer ARP only for addresses on the interface the request
+#                   arrived on (the VIP is on lo, not veth0, so no answer)
+#   arp_announce=2  never use the VIP as the source of outgoing ARP requests
+sudo ip netns exec be1 ip addr add 192.168.100.1/32 dev lo
+sudo ip netns exec be1 sysctl -w net.ipv4.conf.all.arp_ignore=1 net.ipv4.conf.all.arp_announce=2
+sudo ip netns exec be2 ip addr add 192.168.100.1/32 dev lo
+sudo ip netns exec be2 sysctl -w net.ipv4.conf.all.arp_ignore=1 net.ipv4.conf.all.arp_announce=2
+sudo ip netns exec be3 ip addr add 192.168.100.1/32 dev lo
+sudo ip netns exec be3 sysctl -w net.ipv4.conf.all.arp_ignore=1 net.ipv4.conf.all.arp_announce=2
+
+# Start one nginx per backend, each with its own config from nginx-conf/.
+# Running it with `ip netns exec` makes it listen on that namespace's port 80,
+# so the three instances don't clash. nginx resolves a relative -c path against
+# its own install prefix, not the current directory, so build an absolute path
+# from this script's location. The master process goes to the background, so
+# the script carries on.
+REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+sudo ip netns exec be1 nginx -c "$REPO_DIR/nginx-conf/be1.conf"
+sudo ip netns exec be2 nginx -c "$REPO_DIR/nginx-conf/be2.conf"
+sudo ip netns exec be3 nginx -c "$REPO_DIR/nginx-conf/be3.conf"
