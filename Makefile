@@ -1,6 +1,6 @@
 # Build the BPF programs in bpf/ into build/.
 #
-#   make         build build/counter.bpf.o
+#   make         build build/counter.bpf.o and build/xdp_lb.bpf.o
 #   make clean   delete build/
 
 CLANG   ?= clang
@@ -15,7 +15,7 @@ CFLAGS := -O2 -g -Wall -target bpf -I$(BUILD)
 # all and clean are command names, not files
 .PHONY: all clean
 
-all: $(BUILD)/counter.bpf.o
+all: $(BUILD)/counter.bpf.o $(BUILD)/xdp_lb.bpf.o
 
 # Every type of the running kernel, dumped from its BTF. Replaces kernel headers.
 $(BUILD)/vmlinux.h:
