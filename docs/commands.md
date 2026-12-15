@@ -1,0 +1,77 @@
+# Command reference
+
+Commands used so far, grouped by task. Run them from the project folder.
+
+## Build
+
+```bash
+make                                                   # build build/counter.bpf.o and build/xdp_lb.bpf.o (and build/vmlinux.h)
+make clean                                             # delete build/
+bpftool btf dump file /sys/kernel/btf/vmlinux format c > vmlinux.h   # what make does to generate vmlinux.h
+```
+
+## Lab
+
+```bash
+./scripts/mini-lab.sh                                  # create the lab, IPVS and nginx
+./scripts/mini-lab-cleanup.sh                          # remove all of it
+ip netns list                                          # list namespaces
+sudo ip netns exec <ns> <command>                      # run a command inside a namespace
+sudo ip netns exec <ns> ip -br addr                    # addresses in a namespace
+sudo ip netns exec <ns> ip -br link                    # interfaces in a namespace
+ip -br link                                            # interfaces in the root namespace (find leftovers)
+sudo ip link del <name>                                # delete a leftover interface
+bridge fdb show br br0 | grep -v permanent             # MACs the bridge has learned, and on which port
+cat /sys/class/net/br0/bridge/ageing_time              # how long the bridge remembers a MAC (hundredths of a second)
+sudo ip netns exec <ns> ip neigh show                  # a namespace's ARP cache
+```
+
+## IPVS and nginx
+
+```bash
+sudo modprobe ip_vs ip_vs_rr                           # load IPVS if ipvsadm can't initialize it
+sudo ip netns exec lb ipvsadm -Ln                      # IPVS services and backends
+sudo ip netns exec lb ipvsadm -Ln --stats              # connections and packets per backend
+for i in 1 2 3 4 5 6; do sudo ip netns exec client curl -s 192.168.100.1; done   # requests through the VIP
+sudo nginx -t -c "$PWD/nginx-conf/be1.conf"            # check an nginx config (needs sudo for port 80)
+```
+
+## XDP
+
+```bash
+mount | grep bpf || sudo mount -t bpf bpf /sys/fs/bpf  # mount bpffs (WSL)
+echo 'bpf /sys/fs/bpf bpf defaults 0 0' | sudo tee -a /etc/fstab   # mount it at every boot
+sudo nsenter --net=/run/netns/lb xdp-loader load -m skb veth0 build/counter.bpf.o   # load the counter into lb
+sudo nsenter --net=/run/netns/lb xdp-loader load -m skb veth0 build/xdp_lb.bpf.o    # load the load balancer into lb (unload the counter first)
+sudo nsenter --net=/run/netns/lb xdp-loader status veth0                            # what is attached
+sudo nsenter --net=/run/netns/lb xdp-loader unload veth0 --all                      # detach everything
+sudo nsenter --net=/run/netns/lb bpftool net show dev veth0                         # XDP attachments, bpftool's view
+sudo nsenter --net=/run/netns/lb ip link set dev veth0 xdpgeneric off               # remove a program attached without libxdp
+sudo bpftool prog show                                 # all loaded BPF programs
+sudo bpftool -d prog load build/xdp_lb.bpf.o /sys/fs/bpf/xdp_lb_test   # run the verifier without attaching; -d prints its log even on success
+sudo rm /sys/fs/bpf/xdp_lb_test                        # remove the test pin after a successful load
+sudo bpftool map dump name proto_stats                 # counter values, per CPU
+sudo bpftool -j map dump name proto_stats | jq -r '
+  .[] | .formatted
+  | "key \(.key): \([.values[].value.packets] | add) packets, \([.values[].value.bytes] | add) bytes"'   # totals per protocol
+```
+
+## VIP maps (stage 1)
+
+```bash
+printf '%02x ' 192 168 100 1; echo                     # an IP address as hex bytes: c0 a8 64 01
+sudo bpftool map update name vip_map key hex c0 a8 64 01 00 00 06 00 value hex 00 00 00 00   # add VIP 192.168.100.1, port 0, TCP, vip_id 0
+sudo bpftool map dump name vip_map                     # list the VIPs
+sudo bpftool map delete name vip_map key hex c0 a8 64 01 00 00 06 00   # remove a VIP
+sudo bpftool map lookup name vip_stats key hex 00 00 00 00             # packets and bytes for vip_id 0, per CPU
+```
+
+## Packet capture
+
+```bash
+sudo ip netns exec client tcpdump -ni veth0            # everything client's veth0 sees
+sudo ip netns exec client tcpdump -eni veth0 tcp       # with MAC addresses, TCP only
+sudo ip netns exec lb tcpdump -ni veth0 -Q in          # only incoming packets: what XDP sees
+sudo ip netns exec lb tcpdump -eni veth0 -Q out        # only outgoing packets, e.g. IPVS forwarding to a backend
+sudo ip netns exec lb tcpdump -eni any                 # both directions, each packet labelled In or Out
+```
