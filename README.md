@@ -19,7 +19,7 @@ For each packet sent to the VIP, it:
 | Milestone | What gets built | Status |
 | --- | --- | --- |
 | [0](docs/stage-0.md) | Lab of virtual machines (network namespaces), toolchain, IPVS load balancer as the baseline, first XDP program (packet counter) | Done |
-| [1](docs/stage-1.md) | Parse packets and recognise VIP traffic | In progress |
+| [1](docs/stage-1.md) | Parse packets and recognise VIP traffic | Done |
 | 2 | Forward to one backend through a tunnel | |
 | 3 | Many backends with consistent hashing | |
 | 4 | Connection tracking | |

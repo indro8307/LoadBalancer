@@ -24,6 +24,8 @@ sudo ip link del <name>                                # delete a leftover inter
 bridge fdb show br br0 | grep -v permanent             # MACs the bridge has learned, and on which port
 cat /sys/class/net/br0/bridge/ageing_time              # how long the bridge remembers a MAC (hundredths of a second)
 sudo ip netns exec <ns> ip neigh show                  # a namespace's ARP cache
+sudo ip netns exec client taskset -c 2 curl -s 192.168.100.1   # run a command pinned to CPU 2
+for p in $(pgrep nginx); do sudo taskset -pc 2 $p; done        # pin all running nginx processes to CPU 2
 ```
 
 ## IPVS and nginx
@@ -32,7 +34,12 @@ sudo ip netns exec <ns> ip neigh show                  # a namespace's ARP cache
 sudo modprobe ip_vs ip_vs_rr                           # load IPVS if ipvsadm can't initialize it
 sudo ip netns exec lb ipvsadm -Ln                      # IPVS services and backends
 sudo ip netns exec lb ipvsadm -Ln --stats              # connections and packets per backend
+sudo ip netns exec lb ipvsadm -Lnc                     # IPVS connection entries (TCP and UDP)
 for i in 1 2 3 4 5 6; do sudo ip netns exec client curl -s 192.168.100.1; done   # requests through the VIP
+sudo ip netns exec client curl -s 192.168.100.1:8080   # TCP to a port that isn't a VIP (fails, as expected)
+echo hello | sudo ip netns exec client nc -u -w1 192.168.100.1 5000              # one UDP datagram to the VIP
+sudo ip netns exec lb ipvsadm -A -u 192.168.100.1:5000 -s rr                     # UDP service (mini-lab.sh adds it)
+sudo ip netns exec lb ipvsadm -a -u 192.168.100.1:5000 -r 10.10.0.11:5000 -g     # add a backend to it, direct routing
 sudo nginx -t -c "$PWD/nginx-conf/be1.conf"            # check an nginx config (needs sudo for port 80)
 ```
 
@@ -60,10 +67,14 @@ sudo bpftool -j map dump name proto_stats | jq -r '
 
 ```bash
 printf '%02x ' 192 168 100 1; echo                     # an IP address as hex bytes: c0 a8 64 01
-sudo bpftool map update name vip_map key hex c0 a8 64 01 00 00 06 00 value hex 00 00 00 00   # add VIP 192.168.100.1, port 0, TCP, vip_id 0
-sudo bpftool map dump name vip_map                     # list the VIPs
-sudo bpftool map delete name vip_map key hex c0 a8 64 01 00 00 06 00   # remove a VIP
+printf '%02x %02x\n' $((5000 >> 8)) $((5000 & 255))    # a port as network-order bytes: 13 88
+sudo bpftool map update name vip_map key hex c0 a8 64 01 00 50 06 00 value hex 00 00 00 00   # add VIP 192.168.100.1:80 TCP, vip_id 0
+sudo bpftool map update name vip_map key hex c0 a8 64 01 13 88 11 00 value hex 01 00 00 00   # add VIP 192.168.100.1:5000 UDP, vip_id 1
+sudo bpftool map dump name vip_map                     # list the VIPs (IP and port show as little-endian numbers)
+sudo bpftool -j map dump name vip_map | jq '.[].key'   # the raw key bytes, to check byte order
+sudo bpftool map delete name vip_map key hex c0 a8 64 01 00 50 06 00   # remove a VIP
 sudo bpftool map lookup name vip_stats key hex 00 00 00 00             # packets and bytes for vip_id 0, per CPU
+sudo bpftool map lookup name vip_stats key hex 01 00 00 00             # the same for vip_id 1
 ```
 
 ## Packet capture
@@ -74,4 +85,3 @@ sudo ip netns exec client tcpdump -eni veth0 tcp       # with MAC addresses, TCP
 sudo ip netns exec lb tcpdump -ni veth0 -Q in          # only incoming packets: what XDP sees
 sudo ip netns exec lb tcpdump -eni veth0 -Q out        # only outgoing packets, e.g. IPVS forwarding to a backend
 sudo ip netns exec lb tcpdump -eni any                 # both directions, each packet labelled In or Out
-```

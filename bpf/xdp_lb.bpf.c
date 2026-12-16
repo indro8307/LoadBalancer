@@ -107,8 +107,7 @@ int xdp_lb(struct xdp_md *ctx)
 	key.protocol = ip->protocol;
 
 	// TCP and UDP: the header starts right after the IP header, at
-	// ip + ip_hdr_len. The tcp + 1 / udp + 1 checks also prove that the
-	// whole IP header, options included, is inside the packet.
+	// ip + ip_hdr_len. 
 	if (ip->protocol == IPPROTO_TCP) {
 		struct tcphdr *tcp = (void *)(ip_hdr_len + (void *)ip);
 		if ((void *)(tcp + 1) > data_end) {
