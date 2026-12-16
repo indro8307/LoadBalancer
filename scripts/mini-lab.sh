@@ -116,6 +116,16 @@ sudo ip netns exec lb ipvsadm -a -t 192.168.100.1:80 -r 10.10.0.11:80 -g   # -g 
 sudo ip netns exec lb ipvsadm -a -t 192.168.100.1:80 -r 10.10.0.12:80 -g
 sudo ip netns exec lb ipvsadm -a -t 192.168.100.1:80 -r 10.10.0.13:80 -g
 
+# A UDP service on port 5000, to test UDP VIPs: -u instead of -t. UDP has no
+# connections, so IPVS treats packets with the same source IP and port as one
+# "connection" until its UDP timeout (5 minutes) and keeps them on one backend.
+# Nothing listens on UDP 5000 in the backends, so each one answers with an
+# ICMP "port unreachable", sent straight to the client (direct routing).
+sudo ip netns exec lb ipvsadm -A -u 192.168.100.1:5000 -s rr
+sudo ip netns exec lb ipvsadm -a -u 192.168.100.1:5000 -r 10.10.0.11:5000 -g
+sudo ip netns exec lb ipvsadm -a -u 192.168.100.1:5000 -r 10.10.0.12:5000 -g
+sudo ip netns exec lb ipvsadm -a -u 192.168.100.1:5000 -r 10.10.0.13:5000 -g
+
 # Backends: with direct routing, IPVS changes only the destination MAC, so the
 # packet still has the VIP as its destination IP. Each backend needs the VIP on
 # lo to accept it, and replies straight to the client with the VIP as source.
