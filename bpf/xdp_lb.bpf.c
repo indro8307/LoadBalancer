@@ -15,6 +15,8 @@
 
 /* #defines are not in BTF, so vmlinux.h does not have them. */
 #define ETH_P_IP 0x0800
+#define AF_INET  2
+#define ETH_ALEN 6
 
 /* Bits of iphdr.frag_off (host byte order; compare with bpf_htons()). */
 #define IP_MF     0x2000  /* "more fragments" flag */
@@ -24,6 +26,10 @@
  * every vip_id stored in vip_map is a valid index into vip_stats. */
 #define MAX_VIPS 1024
 
+#define BE1_IP 0x0a0a000b
+#define BE1_PORT 0x1388
+#define LB_IP 0x0a0a0002
+#define LB_PORT 0x1389
 /*
  * vip_map key. Fields are in network byte order, as on the wire, so the
  * program can copy them from the packet without converting. Whoever adds
@@ -62,6 +68,13 @@ struct {
 	__type(value, struct counters);
 } vip_stats SEC(".maps");
 
+static __always_inline __u16 csum_fold(__u32 csum)
+{
+	csum = (csum & 0xffff) + (csum >> 16);   // add the carry back in
+	csum = (csum & 0xffff) + (csum >> 16);   // again: the first fold can carry
+	return ~csum;                            // ones' complement
+}
+
 SEC("xdp")
 int xdp_lb(struct xdp_md *ctx)
 {
@@ -86,7 +99,7 @@ int xdp_lb(struct xdp_md *ctx)
 	}
 
 	// The IPv4 header is ihl 4-byte words long: 20 bytes, or up to 60 with
-	// options. Below 20 is malformed. 
+	// options. Below 20 is malformed.
 	__u32 ip_hdr_len = ip->ihl * 4;
 	if (ip_hdr_len < sizeof(*ip)) {
 		return XDP_PASS;
@@ -107,7 +120,7 @@ int xdp_lb(struct xdp_md *ctx)
 	key.protocol = ip->protocol;
 
 	// TCP and UDP: the header starts right after the IP header, at
-	// ip + ip_hdr_len. 
+	// ip + ip_hdr_len.
 	if (ip->protocol == IPPROTO_TCP) {
 		struct tcphdr *tcp = (void *)(ip_hdr_len + (void *)ip);
 		if ((void *)(tcp + 1) > data_end) {
@@ -128,6 +141,92 @@ int xdp_lb(struct xdp_md *ctx)
 		return XDP_PASS;
 	}
 
+	// Make room for the new outer IPv4 header (20 bytes) between ETH and inner IPv4
+	int outer_hdr_len = sizeof(struct iphdr) + sizeof(struct udphdr);
+	int adj = bpf_xdp_adjust_head(ctx, 0 - outer_hdr_len);
+	if (adj < 0) {
+		bpf_printk("Failed to adjust packet head");
+		return XDP_ABORTED;
+	}
+
+	// Recompute packet pointers after adjusting headed
+	void *new_data_end = (void *)(long)ctx->data_end;
+	void *new_data = (void *)(long)ctx->data;
+
+	// Re-parse Ethernet header
+	struct ethhdr *new_eth = new_data;
+	if ((void *)(new_eth + 1) > new_data_end) {
+		return XDP_ABORTED;
+	}
+
+	// Outer IPv4 header lives right after Ethernet
+	struct iphdr *outer = (void *)(new_eth + 1);
+	if ((void *)(outer + 1) > new_data_end) {
+		return XDP_ABORTED;
+	}
+
+	// Outer UDP header lives right after the outer IPv4 header
+	struct udphdr *outer_udp = (void *)(outer + 1);
+	if ((void *)(outer_udp + 1) > new_data_end) {
+		return XDP_ABORTED;
+	}
+
+	// get the inner IP header pointer
+	struct iphdr *inner = (void *)(outer_udp + 1);
+	if ((void *)(inner + 1) > new_data_end) {
+		return XDP_ABORTED;
+	}
+
+	// Build OUTER UDP header
+	__u16 inner_len = bpf_ntohs(inner->tot_len);
+	outer_udp->source = bpf_htons(LB_PORT);
+	outer_udp->dest = bpf_htons(BE1_PORT);
+	outer_udp->len = bpf_htons(sizeof(struct udphdr) + inner_len);
+	outer_udp->check = 0;
+
+	// Build OUTER IPv4 header
+	__u16 inner_tot_len = bpf_ntohs(inner->tot_len + sizeof(struct udphdr));
+	__u16 outer_len = (__u16)(inner_tot_len + sizeof(struct iphdr));
+	outer->version = 4;
+	outer->ihl = 5; // 20 bytes
+	outer->tos = 0;
+	outer->tot_len = bpf_htons(outer_len);
+	outer->id = 0;
+	outer->frag_off = 0;
+	outer->ttl = 64;
+	outer->protocol = IPPROTO_UDP;
+	outer->saddr = bpf_htonl(LB_IP);
+	outer->daddr = bpf_htonl(BE1_IP);
+	// Compute the outer IPv4 header checksum
+	outer->check = 0;   // must be 0 while summing
+	__s64 sum = bpf_csum_diff(0, 0, (__be32 *)outer, sizeof(*outer), 0);
+	if (sum < 0)
+		return XDP_ABORTED;
+	outer->check = csum_fold(sum);	
+
+	// Perform a FIB lookup
+	struct bpf_fib_lookup fib = {};
+    fib.family      = AF_INET;
+    fib.tos         = outer->tos;
+    fib.l4_protocol = outer->protocol;
+    fib.sport       = 0;
+    fib.dport       = 0;
+    fib.tot_len     = bpf_ntohs(outer->tot_len);
+    fib.ipv4_src    = outer->saddr;
+    fib.ipv4_dst    = outer->daddr;
+    fib.ifindex     = ctx->ingress_ifindex;
+
+    // 4. Perform the FIB + Neighbor lookup
+    int rc = bpf_fib_lookup(ctx, &fib, sizeof(fib), 0);
+    if (rc != BPF_FIB_LKUP_RET_SUCCESS) {
+        return XDP_ABORTED;
+    }
+
+	// Rewrite L2 MAC addresses with resolved next-hop MACs
+	__builtin_memcpy(new_eth->h_dest, fib.dmac, ETH_ALEN);
+	__builtin_memcpy(new_eth->h_source, fib.smac, ETH_ALEN);
+	new_eth->h_proto = bpf_htons(ETH_P_IP);
+
 	// Update the VIP statistics. If vip_id is out of range the lookup
 	// returns NULL, so a bad entry in vip_map can't cause an invalid access.
 	struct counters *stats = bpf_map_lookup_elem(&vip_stats, &meta->vip_id);
@@ -136,7 +235,7 @@ int xdp_lb(struct xdp_md *ctx)
 		stats->bytes += data_end - data;
 	}
 
-	return XDP_PASS;
+	return XDP_TX;
 }
 
 /* GPL is required to call GPL-only helpers; the kernel checks this string. */

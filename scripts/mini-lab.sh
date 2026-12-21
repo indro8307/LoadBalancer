@@ -152,3 +152,6 @@ REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 sudo ip netns exec be1 nginx -c "$REPO_DIR/nginx-conf/be1.conf"
 sudo ip netns exec be2 nginx -c "$REPO_DIR/nginx-conf/be2.conf"
 sudo ip netns exec be3 nginx -c "$REPO_DIR/nginx-conf/be3.conf"
+
+# Enabling ip forwarding on the load balancer
+sudo ip netns exec lb sysctl -w net.ipv4.ip_forward=1
