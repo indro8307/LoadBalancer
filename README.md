@@ -20,7 +20,7 @@ For each packet sent to the VIP, it:
 | --- | --- | --- |
 | [0](docs/stage-0.md) | Lab of virtual machines (network namespaces), toolchain, IPVS load balancer as the baseline, first XDP program (packet counter) | Done |
 | [1](docs/stage-1.md) | Parse packets and recognise VIP traffic | Done |
-| 2 | Forward to one backend through a tunnel | |
+| [2](docs/stage-2.md) | Forward to one backend through a tunnel | In progress |
 | 3 | Many backends with consistent hashing | |
 | 4 | Connection tracking | |
 | 5 | Control plane in Go (health checks, live table updates, Kubernetes) | |
@@ -116,6 +116,7 @@ Each stage has its own guide, with the steps to run it and the problems hit alon
 | --- | --- |
 | [Stage 0](docs/stage-0.md) | The namespace lab, IPVS with direct server return, and the XDP packet counter |
 | [Stage 1](docs/stage-1.md) | `xdp_lb`: parsing headers, the VIP maps, and reading verifier errors |
+| [Stage 2](docs/stage-2.md) | FOU encapsulation, `bpf_fib_lookup`, and debugging XDP with `bpf_printk` and `xdpdump` |
 | [Command reference](docs/commands.md) | Every command used so far, grouped by task |
 
 Each finished stage gets a git tag (`stage-0`, `stage-1`, ...), so you can see the repo exactly as it was at the end of that stage.

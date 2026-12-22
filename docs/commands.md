@@ -77,6 +77,32 @@ sudo bpftool map lookup name vip_stats key hex 00 00 00 00             # packets
 sudo bpftool map lookup name vip_stats key hex 01 00 00 00             # the same for vip_id 1
 ```
 
+## Tunnel forwarding (stage 2)
+
+```bash
+sudo ip -n lb link set dev veth0 xdpgeneric obj build/xdp_lb.bpf.o sec xdp   # attach without xdp-loader (its dispatcher can't take adjust_head programs)
+sudo ip -n lb link show veth0                                                # shows "prog/xdp id ..." when attached
+sudo ip -n lb link set dev veth0 xdpgeneric off                              # detach it
+sudo ip -n lb neigh show 10.10.0.11                                          # lb's ARP entry for be1 (bpf_fib_lookup needs it)
+BE1_MAC=$(sudo ip -n be1 -br link show veth0 | awk '{print $3}')             # be1's MAC
+sudo ip -n lb neigh replace 10.10.0.11 lladdr "$BE1_MAC" dev veth0 nud permanent   # permanent ARP entry (mini-lab.sh adds it)
+sudo ip netns exec lb sysctl net.ipv4.ip_forward                             # must be 1, or bpf_fib_lookup returns FWD_DISABLED
+sudo ip netns exec client curl -s -m 3 192.168.100.1                         # one request, give up after 3 seconds
+dpkg -l xdp-tools libxdp1                                                    # installed xdp-tools version
+```
+
+## Debugging XDP
+
+```bash
+sudo bpftool prog tracelog                             # bpf_printk output from every program
+sudo cat /sys/kernel/tracing/trace_pipe                # the same, read directly
+sudo bpftool prog tracelog | grep -v PASS              # hide the lines for passed packets
+sudo bash -c 'echo 1 > /sys/kernel/tracing/events/xdp/xdp_exception/enable; cat /sys/kernel/tracing/trace_pipe'   # log every XDP_ABORTED
+sudo bash -c 'echo 0 > /sys/kernel/tracing/events/xdp/xdp_exception/enable'     # stop logging them
+sudo nsenter --net=/run/netns/lb xdpdump -i veth0 --rx-capture entry,exit       # packets before and after the program, with its action
+sudo nsenter --net=/run/netns/lb xdpdump -i veth0 --rx-capture entry,exit --use-pcap -w lb_xdp.pcap   # save them as classic pcap for Wireshark
+```
+
 ## Packet capture
 
 ```bash
@@ -85,3 +111,7 @@ sudo ip netns exec client tcpdump -eni veth0 tcp       # with MAC addresses, TCP
 sudo ip netns exec lb tcpdump -ni veth0 -Q in          # only incoming packets: what XDP sees
 sudo ip netns exec lb tcpdump -eni veth0 -Q out        # only outgoing packets, e.g. IPVS forwarding to a backend
 sudo ip netns exec lb tcpdump -eni any                 # both directions, each packet labelled In or Out
+sudo ip netns exec lb tcpdump -eni veth0 -w lb.pcap    # save to a file, for Wireshark
+tcpdump -nnvv -e -r lb.pcap                            # read a saved file
+sudo tcpdump -eni veth-lb -vv udp                      # root namespace: what lb sends out, including XDP_TX packets
+sudo ip netns exec be1 tcpdump -eni veth0 -vv udp      # the tunnelled packets arriving at be1

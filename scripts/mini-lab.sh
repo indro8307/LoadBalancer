@@ -155,3 +155,11 @@ sudo ip netns exec be3 nginx -c "$REPO_DIR/nginx-conf/be3.conf"
 
 # Enabling ip forwarding on the load balancer
 sudo ip netns exec lb sysctl -w net.ipv4.ip_forward=1
+
+# Stage 2: a permanent ARP entry for be1 in lb. The XDP program asks for be1's
+# MAC with bpf_fib_lookup(), which only reads lb's neighbour table and never
+# sends an ARP request. lb's own stack sends nothing to be1, so without this
+# entry the lookup returns NO_NEIGH (rc 7) and the program drops the packet.
+# "nud permanent" means the entry never expires.
+BE1_MAC=$(sudo ip -n be1 -br link show veth0 | awk '{print $3}')
+sudo ip -n lb neigh replace 10.10.0.11 lladdr "$BE1_MAC" dev veth0 nud permanent
