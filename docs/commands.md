@@ -91,6 +91,20 @@ sudo ip netns exec client curl -s -m 3 192.168.100.1                         # o
 dpkg -l xdp-tools libxdp1                                                    # installed xdp-tools version
 ```
 
+## Backend tunnel (stage 2)
+
+```bash
+sudo modprobe fou && sudo modprobe ipip                # FOU and IPIP decap modules (kernel-wide, mini-lab.sh loads them)
+lsmod | grep -E 'fou|ipip'                             # loaded as modules? (built-in ones don't show here)
+zcat /proc/config.gz | grep -E 'CONFIG_NET_FOU|CONFIG_NET_IPIP'   # does the kernel have them at all (=y or =m)
+sudo ip netns exec be1 ip fou add port 5000 ipproto 4  # receive FOU on UDP 5000, hand the payload to IPIP
+sudo ip netns exec be1 ip fou show                     # FOU ports in be1
+sudo ip netns exec be1 ip link set tunl0 up            # catch-all IPIP interface the inner packets arrive on
+sudo ip -n be1 link show tunl0                         # check it exists and is UP
+sudo ip netns exec be1 sysctl -w net.ipv4.conf.all.rp_filter=0 net.ipv4.conf.tunl0.rp_filter=0   # accept the client's packets on tunl0
+sudo ip netns exec be1 sysctl net.ipv4.conf.all.rp_filter net.ipv4.conf.tunl0.rp_filter          # check both are 0
+```
+
 ## Debugging XDP
 
 ```bash
@@ -115,3 +129,5 @@ sudo ip netns exec lb tcpdump -eni veth0 -w lb.pcap    # save to a file, for Wir
 tcpdump -nnvv -e -r lb.pcap                            # read a saved file
 sudo tcpdump -eni veth-lb -vv udp                      # root namespace: what lb sends out, including XDP_TX packets
 sudo ip netns exec be1 tcpdump -eni veth0 -vv udp      # the tunnelled packets arriving at be1
+sudo ip netns exec be1 tcpdump -eni veth0 -vv          # be1's wire: tunnelled requests in, DSR replies out to the client
+sudo ip netns exec be1 tcpdump -ni tunl0               # the client's packets after be1 unwraps them
