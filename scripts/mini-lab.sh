@@ -152,3 +152,43 @@ REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 sudo ip netns exec be1 nginx -c "$REPO_DIR/nginx-conf/be1.conf"
 sudo ip netns exec be2 nginx -c "$REPO_DIR/nginx-conf/be2.conf"
 sudo ip netns exec be3 nginx -c "$REPO_DIR/nginx-conf/be3.conf"
+
+# Enabling ip forwarding on the load balancer
+sudo ip netns exec lb sysctl -w net.ipv4.ip_forward=1
+
+# Stage 2: a permanent ARP entry for be1 in lb. The XDP program asks for be1's
+# MAC with bpf_fib_lookup(), which only reads lb's neighbour table and never
+# sends an ARP request. lb's own stack sends nothing to be1, so without this
+# entry the lookup returns NO_NEIGH (rc 7) and the program drops the packet.
+# "nud permanent" means the entry never expires.
+BE1_MAC=$(sudo ip -n be1 -br link show veth0 | awk '{print $3}')
+sudo ip -n lb neigh replace 10.10.0.11 lladdr "$BE1_MAC" dev veth0 nud permanent
+
+sudo modprobe fou
+sudo modprobe ipip   
+
+# FOU: UDP port 5000 carries IPIP. FOU ports are per namespace, so run it inside each backend.
+sudo ip netns exec be1 ip fou add port 5000 ipproto 4
+sudo ip netns exec be2 ip fou add port 5000 ipproto 4
+sudo ip netns exec be3 ip fou add port 5000 ipproto 4
+
+#  A tunnel interface to receive on. Loading the ipip module usually creates a catch-all
+#    "tunl0" in every namespace; it just needs to be up.
+sudo ip netns exec be1 ip link set tunl0 up
+sudo ip netns exec be2 ip link set tunl0 up
+sudo ip netns exec be3 ip link set tunl0 up
+
+# Turn off reverse-path filtering: the inner packet arrives on tunl0, but the route back to
+#    the client is via veth0, and strict rp_filter would drop it.
+sudo ip netns exec be1 sysctl -qw net.ipv4.conf.all.rp_filter=0 net.ipv4.conf.tunl0.rp_filter=0
+sudo ip netns exec be2 sysctl -qw net.ipv4.conf.all.rp_filter=0 net.ipv4.conf.tunl0.rp_filter=0
+sudo ip netns exec be3 sysctl -qw net.ipv4.conf.all.rp_filter=0 net.ipv4.conf.tunl0.rp_filter=0
+
+# If tunl0 doesn't exist in the namespace, create a tunnel with no remote address,
+# which accepts packets from any sender:
+#sudo ip netns exec be1 ip link add name ipip0 type ipip local 10.10.0.11
+#sudo ip netns exec be1 ip link set ipip0 up
+#sudo ip netns exec be2 ip link add name ipip0 type ipip local 10.10.0.12
+#sudo ip netns exec be2 ip link set ipip0 up
+#sudo ip netns exec be3 ip link add name ipip0 type ipip local 10.10.0.13
+#sudo ip netns exec be3 ip link set ipip0 up
